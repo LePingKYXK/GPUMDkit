@@ -47,6 +47,12 @@ gpumdkit.sh -calc ionic-cond <element> <charge>
 python calc_ion_conductivity.py <element> <charge>
 ```
 
+The calculator reads time and `MSD_x/y/z` from columns 1–4. The `element`
+argument counts ions; it does not select MSD columns. For `all_groups` output,
+extract the target group's time and MSD columns before running. Use an integer
+charge in units of the elementary charge. The result is Nernst–Einstein
+conductivity and does not include inter-ion displacement correlations.
+
 #### Parameters
 - `<element>`: Chemical species symbol (e.g., Li, Na, O)
 - `<charge>`: Formal charge of the ion (e.g., 1 for Li⁺, -2 for O²⁻)
@@ -129,6 +135,65 @@ gpumdkit.sh -calc nep structures.xyz predictions.xyz nep.txt
 ```bash
 pip install calorine
 ```
+
+---
+
+### prediction.py
+
+Evaluates all frames in an extended XYZ file with Calorine's `CPUNEP`
+calculator and writes NEP-compatible prediction/target files. The output
+suffix is derived from the input filename: `test.xyz` produces
+`energy_test.out`, `force_test.out`, `stress_test.out`, and `virial_test.out`.
+
+#### Usage
+
+```bash
+# Single-core prediction (default)
+gpumdkit.sh -prediction train.xyz nep.txt
+
+# Eight CPU workers
+gpumdkit.sh -prediction train.xyz nep.txt 8
+```
+
+The output files contain predicted columns followed by target columns. Energy
+is written in eV/atom, forces in eV/Angstrom, stress in GPa, and virial in
+eV/atom, using the NEP tensor order `xx yy zz xy yz xz` and the same sign
+convention for stress and virial (`stress = virial / volume`, positive when
+compressed). An input `stress=` field is positive when stretched and is converted
+with `virial = -stress * volume`, as NEP does. If only one of stress or virial is
+supplied, the other target is derived this way with the appropriate unit
+conversion. Only frames missing both use the `-1e6` NEP sentinel; energy
+and force targets are required. A `tqdm` progress bar is shown during prediction.
+
+The command requires `ase`, `calorine`, and `tqdm`.
+
+---
+
+### prediction_dpa.py
+
+Evaluates every frame in a labeled extended XYZ training set with a DeepMD
+DPA model through `deepmd.infer.DeepPot` and writes the four NEP-compatible
+training prediction files in the current directory:
+`energy_train.out`, `force_train.out`, `virial_train.out`, and
+`stress_train.out`.
+
+#### Usage
+
+```bash
+gpumdkit.sh -prediction_dpa train.xyz model.ckpt.pt
+```
+
+Direct execution is also supported:
+
+```bash
+python prediction_dpa.py train.xyz model.ckpt.pt
+```
+
+The output files contain predicted values followed by target values. Energy
+is written in eV/atom, forces in eV/Angstrom, stress in GPa, and virial in
+eV/atom, using the existing DPA prediction tensor and sign conventions.
+
+The command requires `deepmd-kit` and `numpy`.
 
 ---
 
@@ -315,12 +380,14 @@ Performs nudged elastic band (NEB) calculations to find minimum energy pathways 
 
 **Command-line mode:**
 ```bash
-gpumdkit.sh -calc neb <initial.xyz> <final.xyz> <n_images> <nep.txt>
+gpumdkit.sh -calc neb <initial.xyz> <final.xyz> <n_images> <nep.txt> [max_steps]
 ```
+
+The optional `max_steps` sets the optimizer step limit. The script reports whether NEB converged.
 
 **Direct execution:**
 ```bash
-python neb_calculation.py <initial.xyz> <final.xyz> <n_images> <nep.txt>
+python neb_calculation.py <initial.xyz> <final.xyz> <n_images> <nep.txt> [max_steps]
 ```
 
 #### Parameters
@@ -353,11 +420,11 @@ gpumdkit.sh -calc neb init.xyz fin.xyz 9 nep.txt
  | 408) Calc averaged structure                             |
  | 409) Calc octahedral tilt                                |
  | 410) Calc polarization for ABO3                          |
-| 411) Minimize structure by nep                           |
-| 412) Calc mean square displacement (MSD) from trajectory |
-| 413) Calc XRD from extxyz trajectory                     |
-| 414) Calc phonon band structure                          |
-+----------------------------------------------------------+
+ | 411) Minimize structure by nep                           |
+ | 412) Calc mean square displacement (MSD) from trajectory |
+ | 413) Calc XRD from extxyz trajectory                     |
+ | 414) Calc phonon band structure                          |
+ +----------------------------------------------------------+
  | 000) Return to the main menu                             |
  +----------------------------------------------------------+
  Input the function number:
@@ -367,7 +434,7 @@ gpumdkit.sh -calc neb init.xyz fin.xyz 9 nep.txt
  | Script: neb_calculation.py                      |
  | Developer: Zhoulin LIU (1776627910@qq.com)      |
  >-------------------------------------------------<
- Input <initial_struct> <final_struct> <n_image> <nep_model>
+ Input <initial_struct> <final_struct> <n_image> <nep_model> [max_steps]
  Example: IS.xyz FS.xyz 5 nep.txt
  ------------>>
 ```
@@ -422,7 +489,23 @@ python calc_msd.py <extxyz_file> <element_symbol> <dt_fs> [max_corr_steps]
 gpumdkit.sh -calc msd dump.xyz Li 10
 ```
 
-The output file is `msd.out`.
+Keep the atom order consistent across frames. By default, the script uses
+`unwrapped_position` when that column is present in every frame. Otherwise,
+for a fixed cell, it unwraps the target atoms in `pos` with the minimum-image
+convention along periodic directions. This works for wrapped, partially
+wrapped, and already continuous coordinates. Store frames often enough that
+each atom moves less than half the cell length between consecutive frames.
+
+Periodic variable-cell trajectories require an `unwrapped_position` column.
+The command overwrites `msd.out` in the current directory.
+
+The output file is `msd.out` with four columns: `Time(ps)`, `MSD_x`, `MSD_y`,
+and `MSD_z`. Use `gpumdkit.sh -plt msd` to plot it.
+
+GPUMD's native `compute_msd` writes a seven-column `msd.out` for one selected
+group (`time`, `MSD_x/y/z`, `SDC_x/y/z`), which is the input for `-plt sdc` and
+`-plt msd_sdc`. Multi-group output appends group data. `compute_sdc` writes a
+separate `sdc.out` for `-plt vac`.
 
 ---
 

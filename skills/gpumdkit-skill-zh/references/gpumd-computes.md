@@ -30,7 +30,7 @@
 通用采样规则：
 
 - `sample_interval` 是采样之间的 MD 步数。`output_interval` 是每次写入的平均采样数，因此每个 `sample_interval * output_interval` 步写入一个块。
-- `compute` 接受一个或多个不同的量：`temperature`、`potential`、`force`、`virial`、`jp`（势热流）、`jk`（动能热流）和 `momentum`。输出顺序遵循命令顺序，按所选分组方法中的每个分组解析。
+- `compute` 接受一个或多个不同的量：`temperature`、`potential`、`force`、`virial`、`jp`（势热流）、`jk`（动能热流）和 `momentum`。无论关键字中各量的书写顺序如何，输出列的顺序都是固定的：temperature、potential、force、virial、jp、jk、momentum，并按所选分组方法中的每个分组解析。
 - `compute_chunk` 从原子当前位置进行分箱。对于每个轴使用 `<dim> lower <delta>`，其中维度为 `x`、`y` 或 `z`，原点目前仅为 `lower`，正 `delta` 是以 Angstrom 为单位的箱宽。在 2D/3D 中轴必须不同。
 - `compute_chunk` 的量为 `temperature`（K）、`density/number`（Angstrom^-3）、`density/mass`（amu/Angstrom^3）、`vx vy vz`（Angstrom/fs）和 `fx fy fz`（eV/Angstrom）。每个输出块每个分箱一行：从零开始的 ID、分箱中心坐标、平均原子数，然后是请求的值。
 - 结构截断距离、分箱数、应变振幅、声子位移和元素/类型选择会改变分辨率或物理内容。请询问用户而不是复制示例值。
@@ -56,7 +56,7 @@
 - `compute_ic` 使用从零开始的势函数类型索引和用户提供的离子电荷；验证元素/类型顺序并说明分析中使用的离子电导率定义。
 - `compute_hac` 在 EMD 正式采样轨迹中运行，通常是在平衡后进行 NVE。
 - `compute_hnemd` 需要温度控制；使用一个非零驱动力分量，除非方法明确要求其他方式。
-- HNEMD/HNEMDEC 驱动力分量单位为 Angstrom^-1。对于 `compute_hnemdec`，`drive_type=0` 选择热驱动力，力单位为 Angstrom^-1；正整数 `i` 为 `nep.txt` 头中的第 i 个元素选择扩散驱动力，力单位为 eV/Angstrom。Langevin 恒温器与 HNEMD 和 HNEMDEC 动力学都不兼容。
+- HNEMD/HNEMDEC 驱动力分量单位为 Angstrom^-1。对于 `compute_hnemdec`，`drive_type=0` 选择热驱动力，力单位为 Angstrom^-1；正整数 `i` 为第 i 个元素选择扩散驱动力（对于压缩型多元素 NEP 势函数，顺序是初始化时打印的 active atom type 列表；否则是 `nep.txt` 第一行中的顺序），力单位为 eV/Angstrom。Langevin 恒温器与 HNEMD 和 HNEMDEC 动力学都不兼容。
 - `compute_shc` 要求 `1 <= sample_interval <= 10`、`100 <= Nc <= 1000`，方向 0/1/2 对应 x/y/z。`max_omega` 单位为 THz。`group <method> -1` 计算每个非零分组，可能计算量很大。
 - 驱动力、相关长度和正式采样时长需要与用户一起进行收敛测试。
 
@@ -68,7 +68,7 @@
 | `compute_gkma` | `compute_gkma <sample_interval> <first_mode> <last_mode> <bin_size\|f_bin_size> <size>` | `heatmode.out` |
 | `compute_hnema` | `compute_hnema <sample_interval> <output_interval> <Fe_x> <Fe_y> <Fe_z> <first_mode> <last_mode> <bin_option> <size>` | `kappamode.out` |
 
-GKMA/HNEMA 需要匹配的 `eigenvector.in`；模式索引和分箱必须与该文件匹配。`compute_gkma` 和 `compute_hnema` 不能在同一运行中同时激活；后定义的生效。模态计算可能需要大量内存和磁盘空间。
+GKMA/HNEMA 需要匹配的 `eigenvector.in`；模式索引和分箱必须与该文件匹配。每次运行只允许一种模态分析：重复 `compute_gkma` 或 `compute_hnema`，或同时使用两者，都会报输入错误（5.9 之前的版本会静默采用后定义的那个）。模态计算可能需要大量内存和磁盘空间。
 对于 HNEMA，`sample_interval` 必须整除 `output_interval`。`bin_size` 按固定模式数分组；`f_bin_size` 按频率宽度分组模式。
 
 ## 电子、偶极和有序度计算
@@ -85,7 +85,7 @@ LSQT 接受输运方向 `x`、`y` 或 `z`；能量单位为 eV。它是初步的
 
 ## 兼容性和收敛性
 
-- `compute_dos` 和 `compute_sdc` 不能在同一运行中使用。
+- 从 GPUMD 5.9 起 `compute_dos` 和 `compute_sdc` 可以在同一运行中使用；5.9 之前的版本会拒绝这一组合。
 - 对于 `compute_dos`，角频率最大值单位为 THz，`num_dos_points` 默认为 `Nc`，`group <method> -1` 请求所有分组。
 - 计算关键字通常只在当前 `run` 段生效，不会自动延续；每个正式采样段都应重新给出所需命令。
 - 确保 `Nc * sample_interval` 明显短于正式采样阶段时长，并在适用时使用保存的窗口/副本验证收敛性。

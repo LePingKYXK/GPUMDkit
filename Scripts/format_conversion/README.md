@@ -9,7 +9,7 @@ The format conversion scripts provide seamless interconversion between:
 - **VASP** (POSCAR, OUTCAR) ↔ extxyz
 - **CP2K** output → extxyz
 - **ABACUS** output → extxyz  
-- **LAMMPS** dump → extxyz
+- **LAMMPS** dump or data file → extxyz
 - **CIF** → POSCAR/extxyz
 - **DeepMD** `npy` datasets → extxyz
 - Adding metadata (group labels, weights)
@@ -22,12 +22,13 @@ The format conversion scripts provide seamless interconversion between:
 | Source Format | Target Format | Command |
 |---------------|---------------|---------|
 | OUTCAR | extxyz | `gpumdkit.sh -out2xyz <dir>` |
+| OUTCAR with BEC data | extxyz | `gpumdkit.sh -out2xyz_bec <dir>` |
 | OUTCAR | extxyz | `gpumdkit.sh -out2exyz <dir>` |
 | POSCAR | extxyz | `gpumdkit.sh -pos2exyz <poscar> <xyz>` |
 | extxyz | POSCAR | `gpumdkit.sh -exyz2pos <xyz>` |
 | POSCAR | LAMMPS | `gpumdkit.sh -pos2lmp <poscar> <lmp>` |
 | XDATCAR | extxyz | `gpumdkit.sh -xdat2exyz XDATCAR dump.xyz` |
-| LAMMPS dump | extxyz | `gpumdkit.sh -lmp2exyz <dump> <elem...>` |
+| LAMMPS dump or data | extxyz | `gpumdkit.sh -lmp2exyz <dump_or_data> <elem...>` |
 | CIF | extxyz | `gpumdkit.sh -cif2exyz <input.cif> <output.xyz>` |
 | CIF | POSCAR | `gpumdkit.sh -cif2pos <input.cif> <output.vasp>` |
 | Add groups | - | `gpumdkit.sh -addgroup <poscar> <elem...>` |
@@ -145,7 +146,10 @@ python exyz2pos.py structs.xyz
 gpumdkit.sh -exyz2pos structs.xyz
 ```
 
-This command will convert all frames in `structs.xyz` to `POSCAR_*.vasp` files.
+This command converts all frames in `structs.xyz` to `POSCAR_1.vasp`,
+`POSCAR_2.vasp`, and so on in the current directory. Atoms are grouped by
+element using the order in which each element first appears in the input
+trajectory, and velocities are not exported.
 
 
 
@@ -223,7 +227,7 @@ This script splits an `extxyz` file into individual frames, each written to a se
 python split_single_xyz.py <extxyz_file>
 ```
 
-This command will split all frames in `extxyz_file` into separate files named `model_*.xyz`.
+This command will split all frames in `extxyz_file` into separate files named `model_1.xyz`, `model_2.xyz`, and so on.
 
 
 
@@ -251,7 +255,22 @@ python out2exyz.py ./
 gpumdkit.sh -out2exyz ./
 ```
 
-The output file is `train.xyz`.
+The output file is `train.xyz` in the terminal's current directory, not necessarily the input directory. Existing `train.xyz` is overwritten. The shell route `gpumdkit.sh -out2xyz <directory>` (also menu `101`) instead deletes/recreates `NEPdataset/` in the current directory and writes `NEPdataset/train.xyz`; back up existing results before repeating it.
+
+### out2xyz_bec.sh
+
+This shell converter searches recursively for VASP `OUTCAR` files and writes one
+final configuration per file to `NEPdataset/train.xyz`. When an OUTCAR contains
+a complete `BORN EFFECTIVE CHARGES` block, the output includes the per-atom
+`bec:R:9` property. OUTCARs without a BEC block are converted without that
+property and produce a warning.
+
+```sh
+gpumdkit.sh -out2xyz_bec ./
+```
+
+Like the regular shell route, this command deletes and recreates an existing
+`NEPdataset/` in the terminal's current directory.
 
 
 
@@ -337,30 +356,31 @@ gpumdkit.sh -xdat2exyz XDATCAR dump.xyz
 
 ---
 
-This script will convert the `lammps-dump` to `extxyz` format.
+This script converts a LAMMPS text dump (all frames) or data file (one structure, `units metal`) to `extxyz`. Compressed inputs (`.gz`, `.bz2`, `.xz`) are detected automatically. For data files the box origin is moved to zero, atoms are wrapped into the cell, and velocities (Å/fs), masses, and charges are kept when present.
 
 #### Usage
 
 ```
-python lmp2exyz.py <dump_file> <element1> <element2> ...
+python lmp2exyz.py <input_file> <element1> <element2> ...
 ```
 
-- `<dump_file>`: The path to the input `lammps-dump` file.
+- `<input_file>`: The LAMMPS text dump or data file.
 - `<element>`: The order of the specified elements.
 
 #### Example
 
 ```sh
-python lmp2exyz.py dump.data Li Y Cl
+python lmp2exyz.py dump.lammpstrj Li Y Cl
 ```
 
 #### Command-Line Mode Example
 
 ```
-gpumdkit.sh -lmp2exyz dump.data Li Y Cl
+gpumdkit.sh -lmp2exyz dump.lammpstrj Li Y Cl
+gpumdkit.sh -lmp2exyz model.data Li Y Cl
 ```
 
-It will convert the `dump.data` to `dump.xyz` file
+The result is written to `dump.xyz`.
 
 
 
@@ -368,7 +388,7 @@ It will convert the `dump.data` to `dump.xyz` file
 
 ---
 
-This script will read the `extxyz` file and return the specified frame by index.
+This script will read the `extxyz` file and return the specified frame by its 1-based index.
 
 #### Usage
 
@@ -377,7 +397,7 @@ python get_frame.py <extxyz_file> <frame_index>
 ```
 
 - `<extxyz_file>`: The path to the input `extxyz` file.
-- `<frame_index>`: The index of the specified frame.
+- `<frame_index>`: The 1-based index of the specified frame; the first frame is `1`.
 
 #### Example
 

@@ -22,7 +22,7 @@ Output:
   select.png       PCA visualization of descriptor space
   pca_sample.txt / pca_train.txt / pca_selected.txt  PCA projections
 Author:     Benrui TANG (tang070205@proton.me)
-Last-modified: 2026-07-14
+Last-modified: 2026-11-10
 =============================================================================
 """
 
@@ -34,6 +34,14 @@ from concurrent.futures import ProcessPoolExecutor
 
 _worker_calculator = None
 
+
+def read_prompt(message):
+    """Read one line from stdin with EOF-safe handling."""
+    try:
+        return input(message).strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\n Input closed. Exiting.")
+        sys.exit(1)
 
 def print_dependency_notice():
     """Print the NepTrain dependency and citation notice."""
@@ -142,8 +150,14 @@ def farthest_point_sample(
         to_add.append(0)
         now_data = [new_data[0]]
     distances = np.min(cdist(new_data, now_data, metric=metric), axis=1)
-    while np.max(distances) > min_distance or len(to_add) < min_select:
-        index = np.argmax(distances)
+    # A selected candidate is masked with -inf so that it cannot be chosen
+    # again, even when min_select or max_select exceeds the candidate count.
+    distances[to_add] = -np.inf
+
+    while len(to_add) < min(len(new_data), max_select) and (
+        np.max(distances) > min_distance or len(to_add) < min_select
+    ):
+        index = int(np.argmax(distances))
         to_add.append(index)
         if len(to_add) >= max_select:
             break
@@ -151,6 +165,7 @@ def farthest_point_sample(
             distances,
             cdist([new_data[index]], new_data, metric=metric)[0],
         )
+        distances[to_add] = -np.inf
     return to_add
 
 
@@ -221,20 +236,20 @@ def main():
     print(" Choose selection method:")
     print(" 1) Select structures based on minimum distance")
     print(" 2) Select structures based on number of structures")
-    choice = input(" ------------>>\n ").strip()
+    choice = read_prompt(" ------------>>\n ")
 
     min_dist = None
     min_select = 1
     max_select = None
     if choice == '1':
         try:
-            min_dist = float(input(" Enter min_dist (e.g., 0.01): ").strip())
+            min_dist = float(read_prompt(" Enter min_dist (e.g., 0.01): "))
         except ValueError:
             print(" Error: min_dist must be a number.")
             sys.exit(1)
     elif choice == '2':
         try:
-            min_max_input = input(" Enter min_select and max_select (e.g., '50 100'): ").strip()
+            min_max_input = read_prompt(" Enter min_select and max_select (e.g., '50 100'): ")
             min_select, max_select = map(int, min_max_input.split())
         except ValueError:
             print(" Error: Please enter two integers separated by a space (e.g., '50 100').")
@@ -277,6 +292,15 @@ def main():
             min_select=min_select,
             max_select=max_select,
         )
+    if not selected:
+        print(" Error: no structure was selected; selected.xyz was not written.")
+        print(" Lower min_dist or check the candidate structures.")
+        sys.exit(1)
+    if choice == '2' and len(selected) < min_select:
+        print(f" Note: only {len(selected)} candidate structures are available,"
+              f" fewer than min_select ({min_select}).")
+    print(f" Selected {len(selected)} of {len(sampledata)} candidate structures.")
+
     write('selected.xyz', [sampledata[index] for index in selected])
 
     try:

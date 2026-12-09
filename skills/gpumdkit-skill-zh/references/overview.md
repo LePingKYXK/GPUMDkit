@@ -68,8 +68,8 @@ gpumdkit.sh -calc -h              # 计算器帮助
 |---|---|
 | `gpumdkit.sh -doctor` | 检查配置路径、Python/Bash 版本以及常用或特定功能所需的 Python 软件包；缺少可选包不影响无关功能 |
 | `gpumdkit.sh -skill` | 打印规范的 Skill 路径和跨客户端安装提示 |
-| `gpumdkit.sh -time <gpumd\|nep>` | 旧版耗时分析器；仅使用支持的 `gpumd` 或 `nep` 选择器 |
-| `gpumdkit.sh -nep_modifier [nep.txt] [nep.restart|-] [nep.in|-]` | 通过 calorine 检查和修改 NEP4 模型；保留源文件，扩展、缩减和添加元素需要匹配的 restart 数据及用户明确的科学选择 |
+| `gpumdkit.sh -time <gpumd\|wpe\|nep\|gnep>` | 监控 GPUMD、WPE、NEP 或 GNEP 进度 |
+| `gpumdkit.sh -nep_modifier [nep.txt] [nep.restart\|-] [nep.in\|-]` | 通过 calorine 检查和修改 NEP4 模型；保留源文件，扩展、缩减和添加元素需要匹配的 restart 数据及用户明确的科学选择 |
 | `gpumdkit.sh -clean` | 从当前目录中删除生成的/多余的文件；运行前预览清理实现并获得明确删除批准 |
 | `gpumdkit.sh -update` | 运行 GPUMDkit 的网络自更新；先检查工作区变更并获得明确更新授权 |
 
@@ -78,45 +78,63 @@ gpumdkit.sh -calc -h              # 计算器帮助
 ## 常用工作流
 
 ### 工作流 1：NEP 模型训练流程
+
+以下是一轮数据迭代；完整的主动学习流程见 `workflows.md`。
+
 ```bash
-# 1. 将 DFT 数据转换为 extxyz
-gpumdkit.sh -out2xyz ./vasp_results/
-
-# 2. 仅在下游工作流使用 GPUMD 分组时添加分组标签
-gpumdkit.sh -addgroup POSCAR Li Y Cl
-
-# 3. 采样多样化结构
+# 1. 从 MD 轨迹中挑选候选结构
+gpumdkit.sh -min_dist_pbc dump.xyz
+gpumdkit.sh -filter_dist_pbc dump.xyz <min_distance>
 gpumdkit.sh  # 选择：2) Sample Structures -> 203) FPS by NepTrain
 
-# 4. 训练 NEP 模型（外部）
-# ... 训练 nep.txt ...
+# 2. 为 selected.xyz 准备 DFT 输入，然后运行 DFT（外部）
+gpumdkit.sh  # 选择：3) Workflow -> 301
 
-# 5. 验证训练
+# 3. 将 DFT 结果转换为 extxyz（输出 NEPdataset/train.xyz）
+gpumdkit.sh -out2xyz ./vasp_results/
+
+# 4. 训练前检查新数据
+gpumdkit.sh -range NEPdataset/train.xyz energy
+gpumdkit.sh -range NEPdataset/train.xyz force
+gpumdkit.sh -min_dist_pbc NEPdataset/train.xyz
+
+# 5. 合并到训练集并训练 NEP（外部）
+
+# 6. 验证训练
 gpumdkit.sh -plt train
-gpumdkit.sh -plt prediction
-
-# 6. 检查数据质量
-gpumdkit.sh -range train.xyz force
-gpumdkit.sh -min_dist_pbc train.xyz
 ```
 
 ### 工作流 2：离子电导率计算
+
+在单个温度的工作目录中，根据数据来源选择一条路径。
+
+**路径 A：从轨迹计算 MSD。** 示例中的 `10` 是相邻保存帧的间隔（fs），应按实际轨迹替换。
+
 ```bash
-# 路径 A：从存储的 extxyz 轨迹计算 MSD
 gpumdkit.sh -calc msd trajectory.xyz Li 10
+gpumdkit.sh -plt msd
+```
 
-# 路径 B：使用 GPUMD compute_msd 直接生成 msd.out
-# 除非比较实现，否则不要同时运行两条路径。
+**路径 B：已有 GPUMD `compute_msd` 输出。** 单个选定分组的 `msd.out` 包含时间、三列 MSD 和三列 SDC，才可继续绘制 SDC：
 
-# 从验证过的 msd.out/model.xyz/run.in 输入计算离子电导率
-gpumdkit.sh -calc ionic-cond Li 1
-
-# 绘制结果
+```bash
 gpumdkit.sh -plt msd
 gpumdkit.sh -plt sdc
+gpumdkit.sh -plt msd_sdc
+```
 
-# Arrhenius 分析（多温度）
-gpumdkit.sh -plt sigma
+两条路径选择其一；如需比较实现，分开保存结果，避免 `-calc msd` 覆盖已有的 `msd.out`。使用 `all_groups` 或多个 GPUMD 分组时会追加分组数据，不能把所有 `msd.out` 都当作七列文件。独立的 `compute_sdc` 命令生成 `sdc.out`，供 `gpumdkit.sh -plt vac` 使用。
+
+确认 `msd.out`、`thermo.out`、`model.xyz` 和可选的 `run.in` 后，在同一温度目录计算电导率：
+
+```bash
+gpumdkit.sh -calc ionic-cond Li 1
+```
+
+完成各温度点的检查后，进入包含 `500K/`、`600K/` 等温度子目录的父目录，再进行跨温度分析：
+
+```bash
+gpumdkit.sh -plt sigma <element> <charge>
 gpumdkit.sh -plt D
 ```
 
@@ -143,11 +161,11 @@ gpumdkit.sh -range train.xyz energy
 | `model.xyz` | extxyz 格式的结构文件 |
 | `train.xyz` | 训练数据集 |
 | `nep.txt` | NEP 模型文件 |
-| `msd.out` | 均方位移数据 |
+| `msd.out` | GPUMDkit 四列轨迹 MSD，或 GPUMD `compute_msd` 的 MSD/SDC 数据；列数取决于生成程序和分组方式 |
 | `thermo.out` | 热力学性质 |
 | `loss.out` | 训练损失历史 |
 | `rdf.out` | 径向分布函数 |
-| `sdc.out` | 自扩散系数数据 |
+| `sdc.out` | `compute_sdc` 输出，供 VAC 绘图使用 |
 
 ## 故障排除
 
@@ -162,4 +180,4 @@ gpumdkit.sh -range train.xyz energy
 
 ## 详细文档
 
-需要面向用户的教程详情时，请阅读 `${GPUMDkit_path}/docs/tutorials/en/` 或 `/zh/` 下的对应页面。
+需要面向用户的教程详情时，请阅读 `${GPUMDkit_path}/docs/tutorials/zh/` 下的对应页面。

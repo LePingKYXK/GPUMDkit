@@ -1,149 +1,142 @@
 <div align="center">
   <h1>🔁 Active Learning Workflow</h1>
-  <p style="text-align: justify;">A manually reviewed NEP data-iteration protocol built from GPUMDkit sampling, filtering, batch-preparation, conversion, and validation tools.</p>
+  <p style="text-align: justify;">One round of NEP data iteration with GPUMDkit: sample with MD, select structures, label them with DFT, and retrain.</p>
 </div>
 
-## Scope
+## Overview
 
-This page intentionally documents a staged, manually reviewed iteration.
-Sampling conditions, selection criteria, DFT settings, scheduler resources,
-dataset policy, and model acceptance criteria depend on the scientific system.
+One iteration has five steps: generate candidate structures with MD, select the informative ones, prepare DFT calculations, convert the results, and update the dataset and model. GPUMDkit prepares inputs and analyzes outputs; you run GPUMD, DFT, and NEP yourself (or through your scheduler).
 
-GPUMDkit supports the individual preparation and analysis stages. GPUMD, DFT,
-and NEP calculations are run separately only after their inputs and cost have
-been approved.
+## Before you start
 
-## Before starting an iteration
+Work in a new directory and keep the previous dataset and `nep.txt`. Decide these points up front, since they shape every later step:
 
-Define and record:
-
-| Item | Required decision |
+| Item | What to decide |
 |---|---|
-| Model | Current `nep.txt` revision and intended deployment domain |
-| Candidate generation | Starting structures and GPUMD conditions |
-| Selection | MD trajectory filtering followed by NepTrain FPS |
-| Criteria | Distance, box, FPS stopping, and structure-count limits |
-| DFT | Code, functional, pseudopotentials, convergence settings, and job budget |
-| Dataset | Merge, weighting, exclusion, split, and leakage policy |
-| Validation | NEP accuracy and target-domain stability acceptance criteria |
+| Model | Which `nep.txt` to start from and which systems or conditions it should cover |
+| MD sampling | Starting structures and GPUMD conditions |
+| Selection | Distance and box-size limits, the FPS stopping rule, and how many structures to keep |
+| DFT | Code, functional, pseudopotentials, convergence settings, and compute budget |
+| Dataset | How new data is merged, weighted, and split into training and test sets |
+| Acceptance | Which accuracy and MD-stability results make the new model good enough |
 
-Do not copy thresholds or simulation parameters from another material system.
+## A Folder Layout That Scales
+
+Keep each round in its own folder and never overwrite the data of an earlier round. One possible layout (the names are only a suggestion):
+
+```text
+project/
+├── round_00/
+│   ├── train.xyz          # initial dataset
+│   └── nep.txt            # model trained on it
+├── round_01/
+│   ├── md/                # GPUMD sampling directories (menu 302)
+│   ├── candidates.xyz     # frames kept after the distance filters
+│   ├── selected.xyz       # frames chosen by FPS (menu 203)
+│   ├── scf/               # DFT directories (menu 301)
+│   ├── new_reference.xyz  # converted DFT results
+│   ├── train.xyz          # merged dataset for this round
+│   └── nep.txt            # model trained in this round
+└── notes.md               # thresholds, settings and results of every round
+```
+
+The commands of one round, in order, each described in the sections below:
+
+| Step | Command |
+|---|---|
+| Prepare MD directories | `gpumdkit.sh` → `3` → `302` |
+| Filter the trajectory | `gpumdkit.sh -min_dist_pbc dump.xyz`, then `-filter_dist_pbc dump.xyz <minimum_distance>` |
+| Select structures | `gpumdkit.sh` → `2` → `203` |
+| Prepare DFT inputs | `gpumdkit.sh` → `3` → `301` |
+| Convert the results | `gpumdkit.sh -out2xyz <scf_results_directory>` |
+| Check the new labels | `gpumdkit.sh -range <new_reference.xyz> force`, `-min_dist_pbc`, `-analyze_comp` |
+| Inspect the new model | `gpumdkit.sh -plt train`, `gpumdkit.sh -plt prediction` |
+
+Every threshold and setting in this table is **yours** to choose; GPUMDkit does not pick them for you.
 
 ## 1. Generate candidate structures
 
-Prepare GPUMD batch directories with function 302 when multiple starting
-structures or `run.in` files are needed:
+With several starting structures or `run.in` files, prepare the GPUMD batch directories with function 302:
 
-```bash
+~~~bash
 gpumdkit.sh  # Select: 3) Workflow -> 302
-```
+~~~
 
-The command prepares directories and symlinks. Put the approved `nep.txt` and
-`run_<index>.in` files in the generated `md/` directory, inspect every mapping,
-and run GPUMD through your own approved execution procedure.
+Function 302 only creates directories and symlinks. Afterwards, put `nep.txt` and one `run_<index>.in` per structure into the generated `md/` directory, check that each directory points to the right files, and run GPUMD.
 
-Use a clean output directory or archive append-mode GPUMD outputs before a
-rerun. Check the exit status, log, temperature, energy, pressure, cell, and
-trajectory before selecting structures.
+GPUMD appends to some output files, so rerun in a clean directory or archive old outputs first. Before selecting structures, check that each run finished normally, that temperature, energy, pressure, and cell behave as expected, and that `dump.xyz` is complete and free of obviously unphysical structures.
 
-## 2. Select candidates
+## 2. Select candidate structures
 
-The recommended route is direct MD sampling followed by geometry filtering and
-NepTrain FPS.
+Check distances first, then filter and run farthest-point sampling (FPS):
 
-### MD trajectory and NepTrain FPS
-
-For an ordinary stable MD trajectory, first inspect periodic distances, then
-apply only approved filters:
-
-```bash
-gpumdkit.sh -min_dist_pbc dump.xyz
-gpumdkit.sh -filter_dist_pbc dump.xyz <minimum_distance>
-gpumdkit.sh -filter_box filtered_dump.xyz <maximum_box_edge>
+~~~bash
+gpumdkit.sh -min_dist_pbc dump.xyz                            # report only
+gpumdkit.sh -filter_dist_pbc dump.xyz <minimum_distance>      # writes filtered_dump.xyz
+gpumdkit.sh -filter_box filtered_dump.xyz <maximum_box_edge>  # optional, writes filtered_by_box.xyz
 gpumdkit.sh  # Select: 2) Sample Structures -> 203) FPS by NepTrain
-```
+~~~
 
-`-min_dist_pbc` reports distances but does not remove structures. Use
-`-filter_dist_pbc` for actual filtering. The box filter is optional and should
-be skipped when no approved box-edge criterion applies. Record all thresholds,
-rejected structures, and the NepTrain FPS stopping rule.
+`-min_dist_pbc` only reports distances; `-filter_dist_pbc` removes structures. Use the box filter only if a box-size limit applies to your system; in that case give `filtered_by_box.xyz` to function 203. Note the thresholds and FPS stopping rule you used, and which source frames were selected.
 
-### Optional committee-uncertainty alternative
+### Alternative: committee uncertainty
 
-Use committee uncertainty only when it is explicitly part of the project.
-GPUMD `active` requires compatible committee models and produces `active.out`
-and `active.xyz`; function 205 can then rank or cap high-force-deviation
-structures. Confirm all uncertainty settings and keep the two files from the
-same run.
+If you train a committee of NEP models, GPUMD's `active` keyword writes `active.out` and `active.xyz` during MD. Function 205 then ranks the structures by force deviation and can cap their number. Check the model order, check interval, threshold, `top_n`, and `min_deviation` before using it.
 
-## 3. Prepare reference calculations
+## 3. Prepare the DFT calculations
 
-Use function 301 with the reviewed `selected.xyz`:
+Pass the selected structures (`selected.xyz`) to function 301:
 
-```bash
-gpumdkit.sh  # Select: 3) Workflow -> 301 -> VASP or CP2K
-```
+~~~bash
+gpumdkit.sh  # Select: 3) Workflow -> 301 -> VASP, CP2K, or ABACUS
+~~~
 
-For VASP, the tool creates `struct_fp/`, `fp/`, calculation directories, and a
-`presub.sh` template. Put the approved `INCAR`, `POTCAR`, and `KPOINTS` files in
-`fp/` after preparation. For CP2K, provide an extxyz file, a reviewed template,
-and a prefix through menu 301 -> 2.
+The VASP branch creates `struct_fp/`, `fp/`, one directory per structure, and `presub.sh`; then put your `INCAR`, `POTCAR`, and `KPOINTS` into `fp/`. The CP2K branch (301 -> 2) asks for an extxyz file, an input template, and a directory prefix. The ABACUS branch (301 -> 3) asks for an extxyz file, a directory prefix, a pseudopotential directory, and an optional orbital directory; then put `INPUT` (and `KPT`) into `fp/`.
 
-Before submission, verify the structure count, atom/type order, cells, DFT
-inputs, resource request, executable, and expected output. GPUMDkit does not
-submit the DFT jobs.
+Before submitting, check the number of structures, atom and species order, cells, DFT inputs, and the job script. GPUMDkit does not submit jobs.
 
-## 4. Convert and audit reference data
+## 4. Convert and check the reference data
 
-After confirming that every accepted DFT calculation completed successfully,
-use the converter matching the DFT code:
+Once the DFT calculations have finished, convert them.
 
-```bash
-# VASP results
+VASP (writes `NEPdataset/train.xyz` in the current directory):
+
+~~~bash
 gpumdkit.sh -out2xyz <scf_results_directory>
+~~~
 
-# CP2K results (interactive converter)
+If the OUTCAR files contain complete `BORN EFFECTIVE CHARGES` blocks and you need per-atom BEC labels, use `gpumdkit.sh -out2xyz_bec <scf_results_directory>` instead.
+
+CP2K: run the command from the root of the CP2K results. It scans `.log` files and their `.xyz`/`.inp` files recursively and writes `cp2k_exyz.xyz`, with a processing summary in `Logfile.txt`:
+
+~~~bash
 gpumdkit.sh -cp2k2xyz
+~~~
 
-# Continue with the extxyz file produced by the selected converter
+Then check the new file (replace `<new_reference.xyz>` with the file written above):
+
+~~~bash
 gpumdkit.sh -range <new_reference.xyz> energy
 gpumdkit.sh -range <new_reference.xyz> force
 gpumdkit.sh -min_dist_pbc <new_reference.xyz>
 gpumdkit.sh -analyze_comp <new_reference.xyz>
-```
+~~~
 
-Validate energy/force/virial labels, units, cells, species/type order,
-composition coverage, duplicates, extreme structures, and failed or incomplete
-calculations. Preserve the raw DFT outputs and record all exclusions.
+Look for wrong units or labels, unexpected species order, missing compositions, duplicates, extreme structures, and failed calculations. Keep the raw DFT outputs. See [Format Conversion](format_conversion.md) for output locations and when files are overwritten.
 
-## 5. Update the dataset and validate the model
+## 5. Update the dataset and retrain
 
-Keep the previous dataset revision before merging new reference structures.
-Record which configurations were added, rejected, weighted, or assigned to the
-training/test sets. Prevent closely related trajectory frames from leaking
-across an independence-sensitive split.
+Keep a copy of the previous dataset, then merge the new structures. If neighboring trajectory frames end up in both the training and test sets, the test error will look better than it is, so split by trajectory or time when independence matters.
 
-Prepare or update `nep.in` only after its architecture, loss, optimizer,
-checkpoint, ZBL, and other nontrivial choices are approved. Run NEP separately,
-then inspect:
+Update `nep.in`, train NEP, and check:
 
 - training and test losses;
-- energy, force, and virial/stress parity outputs;
-- errors by species, composition, phase, and configuration class;
-- outliers, short-range behavior, and target-domain MD stability;
-- the project-specific acceptance criteria.
+- energy, force, and virial/stress parity plots (`gpumdkit.sh -plt train`, `-plt test`);
+- errors by species, composition, phase, and structure type;
+- outliers, short-range behavior, and MD stability in the target conditions.
 
-Aggregate RMSE alone is not evidence that a model is ready for production.
+A low overall RMSE alone does not show that the model is ready. Once it meets your acceptance criteria, use it for the next round of MD.
 
-## Iteration record
+## Keep a record
 
-For reproducibility, retain the model/data revisions, approved decisions, exact
-commands, working directories, executable versions, exit status, warnings,
-generated files, rejected structures, validation results, and known
-limitations. Stop the iteration whenever required outputs are missing or a
-validation issue remains unresolved.
-
----
-
-Thank you for using `GPUMDkit`! For questions or feedback, open an issue on the
-GPUMDkit repository or contact Zihan YAN (yanzihan@westlake.edu.cn).
+For each iteration, keep the model and dataset versions, the commands and thresholds used, rejected structures, and validation results. Stop and investigate if outputs are missing or a validation problem is unresolved.

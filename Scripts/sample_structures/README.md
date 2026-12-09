@@ -83,7 +83,7 @@ Sampling_method: 'uniform' or 'random'
 Example: train.xyz uniform 50
 ```
 
-The output file is `sampled_structures.xyz`.
+The output file is `sampled_structures.xyz`. A frame is never written twice: if more frames are requested than are available, all available frames are written and a note is printed.
 
 
 
@@ -190,6 +190,8 @@ This script selects structures with large maximum force deviation from GPUMD act
 
 - `active.out`
 - `active.xyz`
+
+`active.xyz` holds only the frames above the GPUMD `active` threshold. The script ranks them by each frame's `uncertainty=` value (or matches them to `active.out` by `Time=`) and writes the top `top_n` above `min_deviation` to `selected.xyz`, in decreasing deviation.
 
 #### Usage
 

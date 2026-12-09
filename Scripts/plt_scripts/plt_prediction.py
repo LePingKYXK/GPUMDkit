@@ -9,7 +9,7 @@ Script:     plt_prediction.py
 Category:   Plot Scripts
 Purpose:    Visualize NEP prediction results with parity plots for energy,
             forces, and stress or virial data, including marginal
-            distributions and residual histograms. Stress is preferred.
+            distributions and residual histograms. Valid stress is preferred.
 Usage:      gpumdkit.sh -plt prediction [save]
             python plt_prediction.py [save]
 Arguments:
@@ -17,7 +17,7 @@ Arguments:
 Output:
   prediction.png  (if save is used, or if backend is non-interactive)
 Author:     Zihan YAN (yanzihan@westlake.edu.cn)
-Last-modified: 2026-07-11
+Last-modified: 2026-08-28
 =============================================================================
 """
 
@@ -27,6 +27,11 @@ import numpy as np
 import matplotlib
 import matplotlib.pyplot as plt
 from mpl_toolkits.axes_grid1 import make_axes_locatable
+
+try:  # KDE marginals if SciPy is available, otherwise histograms
+    from scipy.stats import gaussian_kde
+except ImportError:
+    gaussian_kde = None
 
 # If running on a server without GUI, keep this commented unless needed
 # matplotlib.use('Agg')
@@ -55,24 +60,35 @@ plt.rcParams['text.color'] = 'black'
 # =========================
 energy_data = np.loadtxt('energy_train.out')
 force_data = np.loadtxt('force_train.out')
+
+
+def load_valid_tensor(path):
+    """Load valid NEP tensor rows, excluding sentinel and non-finite values."""
+    if not os.path.isfile(path):
+        return None
+    data = np.atleast_2d(np.loadtxt(path))
+    if data.shape[1] < 12:
+        raise ValueError(f"{path} must contain at least 12 columns.")
+    data = data[:, :12]
+    valid_rows = np.isfinite(data).all(axis=1) & np.all(np.abs(data) < 1e6, axis=1)
+    return data[valid_rows]
+
+
 tensor_name = "Stress"
 tensor_axis_unit = "GPa"
 tensor_metric_unit = "GPa"
 tensor_metric_scale = 1.0
 tensor_data = None
-if os.path.isfile('stress_train.out'):
-    tensor_data = np.atleast_2d(np.loadtxt('stress_train.out'))
-elif os.path.isfile('virial_train.out'):
+stress_data = load_valid_tensor('stress_train.out')
+virial_data = load_valid_tensor('virial_train.out')
+if stress_data is not None and stress_data.shape[0] > 0:
+    tensor_data = stress_data
+elif virial_data is not None and virial_data.shape[0] > 0:
     tensor_name = "Virial"
     tensor_axis_unit = "eV/atom"
     tensor_metric_unit = "meV/atom"
     tensor_metric_scale = 1000.0
-    tensor_data = np.atleast_2d(np.loadtxt('virial_train.out'))
-
-# Filter invalid stress/virial rows
-if tensor_data is not None:
-    valid_rows = ~np.any(np.abs(tensor_data[:, :12]) >= 1e6, axis=1)
-    tensor_data = tensor_data[valid_rows]
+    tensor_data = virial_data
 
 # =========================
 # Utility functions
@@ -128,13 +144,34 @@ def beautify_axes(ax):
 
 def add_marginal_distributions(ax, true, pred, color, bins=35):
     divider = make_axes_locatable(ax)
+    divider.set_aspect(True)
 
-    ax_top = divider.append_axes("top", size="18%", pad=0, sharex=ax)
-    ax_right = divider.append_axes("right", size="18%", pad=0, sharey=ax)
+    ax_top = divider.append_axes("top", size="14%", pad=0, sharex=ax)
+    ax_right = divider.append_axes("right", size="14%", pad=0, sharey=ax)
 
-    ax_top.hist(true, bins=bins, color=color, alpha=0.55, edgecolor='gray', linewidth=0.6)
-    ax_right.hist(pred, bins=bins, orientation='horizontal',
-                  color=color, alpha=0.55, edgecolor='gray', linewidth=0.6)
+    if gaussian_kde is not None:
+        for values, grid, horizontal in ((true, np.linspace(*ax.get_xlim(), 256), False),
+                                         (pred, np.linspace(*ax.get_ylim(), 256), True)):
+            try:
+                density = gaussian_kde(values)(grid)
+            except (np.linalg.LinAlgError, ValueError):  # e.g. zero variance
+                density = None
+            if density is None:
+                (ax_right if horizontal else ax_top).hist(
+                    values, bins=bins, color=color, alpha=0.55, edgecolor='gray', linewidth=0.6,
+                    orientation='horizontal' if horizontal else 'vertical')
+            elif horizontal:
+                ax_right.fill_betweenx(grid, density, color=color, alpha=0.55, linewidth=0)
+                ax_right.plot(density, grid, color=color, linewidth=1.0)
+            else:
+                ax_top.fill_between(grid, density, color=color, alpha=0.55, linewidth=0)
+                ax_top.plot(grid, density, color=color, linewidth=1.0)
+        ax_top.set_ylim(bottom=0)
+        ax_right.set_xlim(left=0)
+    else:
+        ax_top.hist(true, bins=bins, color=color, alpha=0.55, edgecolor='gray', linewidth=0.6)
+        ax_right.hist(pred, bins=bins, orientation='horizontal',
+                      color=color, alpha=0.55, edgecolor='gray', linewidth=0.6)
 
     # Top marginal
     ax_top.tick_params(axis='both', which='both', length=0, labelbottom=False, labelleft=False)
@@ -154,7 +191,22 @@ def add_residual_inset(ax, residuals, color):
     # Moved upward to avoid overlapping with main x-axis labels
     ax_inset = ax.inset_axes([0.60, 0.20, 0.28, 0.18])
 
-    ax_inset.hist(residuals, bins=28, color=color, alpha=0.70, edgecolor='gray', linewidth=0.6)
+    limit = np.max(np.abs(residuals))
+    grid = np.linspace(-1.05 * limit, 1.05 * limit, 256)
+
+    density = None
+    if gaussian_kde is not None:
+        try:
+            density = gaussian_kde(residuals)(grid)
+        except (np.linalg.LinAlgError, ValueError):
+            pass
+
+    if density is not None:
+        ax_inset.fill_between(grid, density, color=color, alpha=0.70, linewidth=0)
+        ax_inset.plot(grid, density, color=color, linewidth=1.0)
+        ax_inset.set_ylim(bottom=0)
+    else:
+        ax_inset.hist(residuals, bins=28, color=color, alpha=0.70, edgecolor='gray', linewidth=0.6)
 
     mean_res = np.mean(residuals)
     ax_inset.axvline(mean_res, color='k', linestyle='--', linewidth=1.0)
@@ -165,6 +217,12 @@ def add_residual_inset(ax, residuals, color):
 
     ax_inset.text(mean_res + x_shift, y_top * 0.82, f'{mean_res:.2f}',
                   color=color, fontsize=9, fontweight='bold')
+
+    # Symmetric limits with three ticks (-t, 0, t) so the tick labels never overlap
+    tick = float(f'{0.7 * limit:.1g}')
+    ax_inset.set_xlim(-1.05 * limit, 1.05 * limit)
+    ax_inset.set_xticks([-tick, 0.0, tick])
+    ax_inset.set_xticklabels([f'{-tick:g}', '0', f'{tick:g}'])
 
     ax_inset.set_xlabel('Residual', fontsize=9, labelpad=1)
     ax_inset.set_ylabel('')
@@ -210,7 +268,7 @@ def plot_parity_with_marginals(ax, true, pred, xlabel, ylabel, color, mae_text, 
 # =========================
 # Figure and colors - Changed to 1x3 layout
 # =========================
-fig, axs = plt.subplots(1, 3, figsize=(12, 4.0), dpi=100)
+fig, axs = plt.subplots(1, 3, figsize=(11.6, 3.65), dpi=100)
 
 energy_color = '#1f77b4'   # blue
 force_color = '#2ca02c'    # green
@@ -309,15 +367,14 @@ for i, ax in enumerate(axs.flat):
             ha='left',
             va='bottom')
 
-plt.tight_layout()
-plt.subplots_adjust(wspace=0.2)
+plt.subplots_adjust(left=0.078, right=0.986, bottom=0.155, top=0.963, wspace=0.32)
 
 if len(sys.argv) > 1 and sys.argv[1] == 'save':
-    plt.savefig('prediction.png', dpi=300, bbox_inches='tight')
+    plt.savefig('prediction.png', dpi=300)
 else:
     from matplotlib import get_backend
     if get_backend().lower() in ['agg', 'cairo', 'pdf', 'ps', 'svg']:
         print("Non-interactive backend detected. Plot saved as 'prediction.png'.")
-        plt.savefig('prediction.png', dpi=300, bbox_inches='tight')
+        plt.savefig('prediction.png', dpi=300)
     else:
         plt.show()

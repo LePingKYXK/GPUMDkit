@@ -64,11 +64,22 @@
 - 使用有意义的变量和函数名。
 - 在必要处添加注释以解释复杂逻辑。
 
+### 兼容性与审查优先级
+
+- 优先修复受支持输入上的故障，以及会悄悄改变科学结果的问题。
+- 对外部软件版本、用户输入错误或文件错配、用户侧预处理导致的问题，说明触发条件，并在适当时提供清晰的报错或记录输入要求。
+- 此类兼容处理默认属于可选改动。在添加兜底逻辑或扩大输入支持范围前，先询问维护者是否需要兼容。
+
 ### 文档
 
 - 确保帮助信息（如 `-h` 标志）清晰准确。
 - 教程文档位于 `docs/tutorials/en/`（英文）和 `docs/tutorials/zh/`（中文）。如果你添加了新功能，请考虑更新相关教程页面。
-- 编辑教程 Markdown 文件后，使用 `mkdocs build -f docs/mkdocs.yml` 重新构建 HTML。
+- 编辑教程 Markdown 文件后，使用 `python docs/manual-src/build.py` 重新生成网页。
+
+### 更新记录
+
+- `docs/updates.info` 只用于记录近期的用户可见功能新增，以及代码、脚本或 CLI 的 bug 修复。纯文档修改，包括教程、README、skill、reference、措辞修正和生成的文档，不得写入该文件。
+- `NEW_FEATURES` 和 `BUG_FIXES` 数组各自最多保留最新的 5 条记录；添加新记录时删除更早的条目。如果一次修改同时包含代码和文档，只记录代码/行为变化，不记录文档同步本身。
 
 ---
 
@@ -120,8 +131,9 @@
 为你的修改创建新分支：
 
 ```bash
-# 从 main 创建并切换到新分支
-git checkout -b your-branch-name
+# 从 dev 创建并切换到新分支
+git fetch upstream
+git checkout -b your-branch-name upstream/dev
 ```
 
 分支名称随意。
@@ -150,9 +162,9 @@ git checkout -b your-branch-name
 - **`skills/`**：可移植的 Agent Skills 定义（`gpumdkit-skill/SKILL.md`）及按需加载的 references
 - **`docs/`**：文档文件
   - `tutorials/en/` 和 `tutorials/zh/`：双语教程页面
-  - `mkdocs.yml`：构建教程 HTML 的 MkDocs 配置
+  - `manual-src/`：手册页面的源文件及渲染教程的 `build.py`
   - `command_reference.tsv`：机器可读的命令参考
-  - `htmls/`：MkDocs 生成的 HTML 输出
+  - `htmls/`：生成的教程页面（不要手动编辑）
 
 #### 交互模式贡献
 
@@ -195,8 +207,8 @@ git checkout -b your-branch-name
 4. **在 `gpumdkit.sh` 中更新菜单显示**：
    ```bash
    # 找到 menu() 函数并按需更新
-   # 找到 array_choice 数组并添加你的新选择编号
-   array_choice=(
+   # 找到 valid_menu_choices 数组并添加你的新选择编号
+   valid_menu_choices=(
        "0" "1" "101" "102" "103" "104" "105" "106" "107" "108" "109" "110" "111"  # 添加 "111"
        # ... 其余选择
    )
@@ -238,7 +250,7 @@ git checkout -b your-branch-name
    args = sys.argv[1:]
    if len(args) < 2 or args[0] in ("-h", "--help"):
        print(" Usage: gpumdkit.sh -analyze_bonds <input.xyz> <cutoff_distance>")
-       print("    or: python3 analyze_bonds.py <input.xyz> <cutoff_distance>")
+       print("    or: python analyze_bonds.py <input.xyz> <cutoff_distance>")
        print("")
        print(" Arguments:")
        print("   input.xyz        Input extxyz file")
@@ -276,8 +288,8 @@ git checkout -b your-branch-name
    ```bash
    # 找到 help_info_table() 函数并添加你的命令
    function help_info_table(){
-       echo "+====================================== Analysis ===============================================+"
-       echo "| -analyze_bonds Analyze bond lengths in struct | -analyze_comp Analyze composition of extxyz      |"
+       # ... ANALYSIS section ...
+       echo " | -analyze_bonds Bond length analysis           |                                                       |"
        # ... 其余帮助表 ...
    }
    ```
@@ -298,12 +310,7 @@ local opts="-h -help -update -U -clean -time -plt -calc ... -your_new_flag ..."
 #                                                        在此添加你的标志
 ```
 
-如果你的标志需要文件参数，将其添加到现有的文件补全 case 中：
-```bash
-# 找到需要文件参数的 case 并用 | 添加你的标志
--out2xyz|-out2exyz|-...|-your_new_flag)
-    COMPREPLY=($(compgen -f -- "$cur")) ;;
-```
+标志之后的每个参数都会自动补全文件名和目录名，因此接受文件参数的标志无需额外设置。
 
 如果你的标志接受二级选项（如 `-plt` 或 `-calc`），添加新 case：
 ```bash
@@ -357,10 +364,10 @@ bash -n gpumdkit.sh
 find src Scripts -name '*.sh' -exec bash -n {} +
 
 # Python 语法检查（针对修改的 Python 文件）
-python3 -m py_compile path/to/modified_script.py
+python -m py_compile path/to/modified_script.py
 
-# MkDocs 构建（如果修改了文档）
-mkdocs build -f docs/mkdocs.yml
+# 重新生成网页（如果修改了文档）
+python docs/manual-src/build.py
 
 # 检查尾随空格问题
 git diff --check
@@ -407,8 +414,8 @@ git diff --check
 
 2. **保持你的分支与最新的 `dev` 分支同步**：
    ```bash
-   git fetch origin
-   git rebase origin/dev
+   git fetch upstream
+   git rebase upstream/dev
    ```
 
 3. **推送你的分支**到你的 fork：

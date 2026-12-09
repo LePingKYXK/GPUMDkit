@@ -17,15 +17,13 @@ Arguments:
 Output:
   XYZ/mtp2xyz.xyz   Converted structures in extxyz format
 Author:     Ke XU (kickhsu@gmail.com)
-Last-modified: 2026-05-16
+Last-modified: 2026-09-14
 =============================================================================
 """
 
 import os
 import sys
 import numpy as np
-from ase.atoms import Atoms
-from collections import defaultdict
 
 
 def load_cfg(filename, type_to_symbol):
@@ -49,9 +47,10 @@ def load_cfg(filename, type_to_symbol):
                     for j in range(3):
                         cell[i, j] = float(line.split()[j])
             if 'AtomData' in line:
-                d = defaultdict(int)
-                for (i, x) in enumerate(line.split()[1:]):
-                    d[x] = i
+                d = {name: i for i, name in enumerate(line.split()[1:])}
+                if not {'fx', 'fy', 'fz'}.issubset(d):
+                    print(f" Error: CFG frame {len(frames) + 1} is missing force columns.")
+                    sys.exit(1)
 
                 for _ in range(natoms):
                     line = f.readline()
@@ -60,22 +59,30 @@ def load_cfg(filename, type_to_symbol):
                     symbols[i] = type_to_symbol[int(fields[d['type']])]
                     positions[i] = [float(fields[d[attr]]) for attr in ['cartes_x', 'cartes_y' ,'cartes_z']]
                     forces[i] = [float(fields[d[attr]]) for attr in ['fx', 'fy' ,'fz']]
-                    energies[i] = float(fields[d['site_en']])
+                    if 'site_en' in d:
+                        energies[i] = float(fields[d['site_en']])
 
                 atoms = Atoms(symbols=symbols, cell=cell, positions=positions, pbc=True)
-                if d['fx'] != 0:
-                    atoms.info['forces'] = forces
-                if d['site_en'] != 0:
+                atoms.info['forces'] = forces
+                if 'site_en' in d:
                     atoms.info['energies'] = energies
 
             if 'Energy' in line and 'Weight' not in line:
                 line = f.readline()
                 atoms.info['energy'] = float(line.split()[0])
             if 'PlusStress' in line:
-                line = f.readline()
-                plus_stress = np.array(list(map(float, line.split())))
-                atoms.info['virial'] = plus_stress
+                columns = line.split()[1:]
+                values = f.readline().split()
+                if set(columns) != {'xx', 'yy', 'zz', 'yz', 'xz', 'xy'} or len(values) != 6:
+                    print(f" Error: invalid PlusStress in CFG frame {len(frames) + 1}.")
+                    sys.exit(1)
+                stress = dict(zip(columns, map(float, values)))
+                atoms.info['virial'] = [stress[key] for key in
+                                        ('xx', 'xy', 'xz', 'xy', 'yy', 'yz', 'xz', 'yz', 'zz')]
             if 'END_CFG' in line:
+                if 'energy' not in atoms.info:
+                    print(f" Error: CFG frame {len(frames) + 1} is missing energy.")
+                    sys.exit(1)
                 frames.append(atoms)
             if 'EnergyWeight' in line:
                 line = f.readline()
@@ -84,27 +91,6 @@ def load_cfg(filename, type_to_symbol):
                 atoms.info['identification'] = int(line.split()[2])
 
     return frames
-
-
-def dump_nep(frames):
-    with open('train.in', 'w') as f:
-        n_frames = len(frames)
-        f.write(str(n_frames) + '\n')
-        for atoms in frames:
-            has_virial = int('virial' in atoms.info)
-            f.write('{} {} \n'.format(len(atoms), has_virial))
-        for atoms in frames:
-            ret = str(atoms.info['energy'])
-            if 'virial' in atoms.info:
-                for v in atoms.info['virial'][[0, 1, 2, 5, 3, 4]]:
-                    ret += ' ' + str(v)
-            ret += '\n{:.8e} {:.8e} {:.8e} {:.8e} {:.8e} {:.8e} {:.8e} {:.8e} {:.8e}\n'.format(*atoms.get_cell().reshape(-1))
-            s = atoms.get_chemical_symbols()
-            p = atoms.get_positions()
-            forces = atoms.info['forces']
-            for i in range(len(atoms)):
-                ret += '{:2} {:>15.8e} {:>15.8e} {:>15.8e} {:>15.8e} {:>15.8e} {:>15.8e}\n'.format(s[i], *p[i], *forces[i])
-            f.write(ret)
 
 
 def dump_xyz(frames):
@@ -116,7 +102,8 @@ def dump_xyz(frames):
         Out_string += "energy=" + str(atoms.info['energy']) + " "
         Out_string += "config_type=mtp2nep "
         Out_string += "pbc=\"T T T\" "
-        Out_string += "virial=\"" + " ".join(list(map(str, atoms.info['virial']))) + "\" "
+        if 'virial' in atoms.info:
+            Out_string += 'virial="' + " ".join(map(str, atoms.info['virial'])) + '" '
         Out_string += "Lattice=\"" + " ".join(list(map(str, atoms.get_cell().reshape(-1)))) + "\" "
         Out_string += "Properties=species:S:1:pos:R:3:force:R:3\n"
 
@@ -134,11 +121,24 @@ def dump_xyz(frames):
 
 if __name__ == "__main__":
     # Check arguments
-    if len(sys.argv) < 3:
-        print(" Usage: python mtp2xyz.py <train.cfg> <Symbol1> <Symbol2> ...")
+    args = sys.argv[1:]
+    if len(args) < 2 or args[0] in ("-h", "--help"):
+        print(" Usage: gpumdkit.sh -> 1 -> 102 (interactive)")
+        print("    or: python mtp2xyz.py <train.cfg> <Symbol1> <Symbol2> ...")
+        print("")
+        print(" Arguments:")
+        print("   train.cfg   MTP training data file")
+        print("   SymbolX     Chemical element symbols in order")
+        print("")
+        print(" Example: python mtp2xyz.py train.cfg Pd Ag")
+        print("")
+        sys.exit(0 if args and args[0] in ("-h", "--help") else 1)
+    if not os.path.isfile(args[0]):
+        print(f" Error: file '{args[0]}' does not exist.")
         sys.exit(1)
-    
-    type_to_symbol = {i: s for i, s in enumerate(sys.argv[2:])}
-    frames = load_cfg(sys.argv[1], type_to_symbol)
-    #dump_nep(frames)
+
+    from ase.atoms import Atoms
+
+    type_to_symbol = {i: s for i, s in enumerate(args[1:])}
+    frames = load_cfg(args[0], type_to_symbol)
     dump_xyz(frames)

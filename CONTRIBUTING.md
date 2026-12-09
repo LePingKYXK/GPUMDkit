@@ -64,12 +64,23 @@ To maintain code quality and consistency across the project, please adhere to th
 - Use meaningful variable and function names.
 - Add comments where necessary to explain complex logic.
 
+### Compatibility and Review Priority
+
+- Prioritize failures on supported inputs and silent changes to scientific results.
+- Report issues caused by an external software version, malformed or mismatched user input, or user-side preprocessing. Give a clear error or document the expected input where appropriate.
+- Treat workarounds for those cases as optional compatibility changes. Ask the maintainer whether to support the case before adding a fallback or expanding the supported inputs.
+
 ### Documentation
 
 - Ensure that help messages (e.g., `-h` flags) are clear and accurate.
 - Tutorial documentation lives in `docs/tutorials/en/` (English) and `docs/tutorials/zh/` (Chinese).
   If you add a new feature, consider updating the relevant tutorial page.
-- After editing tutorial markdown files, rebuild the HTML with `mkdocs build -f docs/mkdocs.yml`.
+- After editing tutorial markdown files, rebuild the web pages with `python docs/manual-src/build.py`.
+
+### Update Log
+
+- Use `docs/updates.info` only for recent user-visible feature additions and code, script, or CLI bug fixes. Documentation-only changes, including tutorials, README files, skills, references, wording corrections, and generated documentation, must not be added there.
+- Keep at most the five newest entries in each of the `NEW_FEATURES` and `BUG_FIXES` arrays; remove older entries when adding a new one. If a change includes both code and documentation, record only the code/behavior change, not the documentation synchronization.
 
 ---
 
@@ -121,8 +132,9 @@ We welcome feature suggestions! To propose a new feature:
 Create a new branch for your changes:
 
 ```bash
-# Create and checkout a new branch from main
-git checkout -b your-branch-name
+# Create and checkout a new branch from dev
+git fetch upstream
+git checkout -b your-branch-name upstream/dev
 ```
 
 Name your branch as you prefer.
@@ -151,9 +163,9 @@ The structure of `GPUMDkit` consists of:
 - **`skills/`**: Portable Agent Skills definition (`gpumdkit-skill/SKILL.md`) and on-demand references
 - **`docs/`**: Documentation files
   - `tutorials/en/` and `tutorials/zh/`: Bilingual tutorial pages
-  - `mkdocs.yml`: MkDocs configuration for building tutorial HTML
+  - `manual-src/`: Sources of the manual page and `build.py`, which renders the tutorials
   - `command_reference.tsv`: Machine-readable command reference
-  - `htmls/`: Generated HTML output from MkDocs
+  - `htmls/`: Generated tutorial pages (do not edit by hand)
 
 #### Interactive Mode Contributions
 
@@ -196,8 +208,8 @@ To add a new feature accessible through the interactive menu:
 4. **Update the menu display** in `gpumdkit.sh`:
    ```bash
    # Find the menu() function and update it if needed
-   # Find the array_choice array and add your new choice number
-   array_choice=(
+   # Find the valid_menu_choices array and add your new choice number
+   valid_menu_choices=(
        "0" "1" "101" "102" "103" "104" "105" "106" "107" "108" "109" "110" "111"  # Added "111"
        # ... rest of choices
    )
@@ -240,7 +252,7 @@ To add a new command-line flag or subcommand:
    args = sys.argv[1:]
    if len(args) < 2 or args[0] in ("-h", "--help"):
        print(" Usage: gpumdkit.sh -analyze_bonds <input.xyz> <cutoff_distance>")
-       print("    or: python3 analyze_bonds.py <input.xyz> <cutoff_distance>")
+       print("    or: python analyze_bonds.py <input.xyz> <cutoff_distance>")
        print("")
        print(" Arguments:")
        print("   input.xyz        Input extxyz file")
@@ -279,8 +291,8 @@ To add a new command-line flag or subcommand:
    ```bash
    # Find the help_info_table() function and add your command
    function help_info_table(){
-       echo "+====================================== Analysis ===============================================+"
-       echo "| -analyze_bonds Analyze bond lengths in struct | -analyze_comp Analyze composition of extxyz      |"
+       # ... ANALYSIS section ...
+       echo " | -analyze_bonds Bond length analysis           |                                                       |"
        # ... rest of help table ...
    }
    ```
@@ -301,12 +313,8 @@ local opts="-h -help -update -U -clean -time -plt -calc ... -your_new_flag ..."
 #                                                        Add your flag here
 ```
 
-If your flag requires file arguments, add it to the existing file-completion case:
-```bash
-# Find the case for file-requiring flags and add yours with |
--out2xyz|-out2exyz|-...|-your_new_flag)
-    COMPREPLY=($(compgen -f -- "$cur")) ;;
-```
+File and directory names are completed automatically for every argument after
+the flag, so a flag that takes file arguments needs nothing more.
 
 If your flag accepts secondary options (like `-plt` or `-calc`), add a new case:
 ```bash
@@ -360,10 +368,10 @@ bash -n gpumdkit.sh
 find src Scripts -name '*.sh' -exec bash -n {} +
 
 # Python syntax checks (for modified Python files)
-python3 -m py_compile path/to/modified_script.py
+python -m py_compile path/to/modified_script.py
 
-# MkDocs build (if you modified documentation)
-mkdocs build -f docs/mkdocs.yml
+# Rebuild the web pages (if you modified documentation)
+python docs/manual-src/build.py
 
 # Check for trailing whitespace issues
 git diff --check
@@ -410,8 +418,8 @@ Write clear, descriptive commit messages that explain what you changed. There ar
 
 2. **Keep your branch updated** with the latest `dev` branch:
    ```bash
-   git fetch origin
-   git rebase origin/dev
+   git fetch upstream
+   git rebase upstream/dev
    ```
 
 3. **Push your branch** to your fork:

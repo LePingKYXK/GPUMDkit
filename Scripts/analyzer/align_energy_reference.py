@@ -11,7 +11,7 @@ Purpose:    Interactively shift atomic energy references in an extxyz file.
             Three alignment modes are available: reference-group alignment,
             zero atomic baseline alignment, and DFT-to-NEP alignment.
 Usage:      gpumdkit.sh -shift_energy
-            python3 align_energy_reference.py
+            python align_energy_reference.py
 Arguments:  None. Run without arguments to open the interactive interface.
 Output:     A new extxyz file with updated energy= values.
 Author:     Zherui Chen (chenzherui0124@foxmail.com)
@@ -684,6 +684,10 @@ def run_interactive() -> None:
 
 def main() -> int:
     """Parse the help option and launch the interactive interface."""
+    print(" This function requires the calorine package.")
+    print(" If you use this function, we recommend citing:")
+    print(" Lindgren et al., J. Open Source Softw. 9, 6264 (2024).")
+    print(" https://doi.org/10.21105/joss.06264")
     parser = build_parser()
     parser.parse_args()
     try:

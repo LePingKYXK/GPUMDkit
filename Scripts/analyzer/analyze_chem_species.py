@@ -20,6 +20,7 @@ Last-modified: 2026-05-16
 =============================================================================
 """
 
+import os
 import sys
 
 args = sys.argv[1:]
@@ -37,6 +38,10 @@ if len(args) < 1 or args[0] in ("-h", "--help"):
 from ase.io import read
 from ase.data import chemical_symbols, atomic_numbers
 
+if not os.path.isfile(sys.argv[1]):
+    print(f" Error: file '{sys.argv[1]}' does not exist.")
+    sys.exit(1)
+
 atoms_list = read(sys.argv[1], index=':')
 
 # Identify all unique elements present across all frames
@@ -48,6 +53,6 @@ for atoms in atoms_list:
 sorted_elements = sorted(element_set, key=lambda x: atomic_numbers[x])
 
 # Display results
-print(f'Total unique elements: {len(sorted_elements)}')
-print('Element list (Periodic Table order):')
+print(f' Total unique elements: {len(sorted_elements)}')
+print(' Element list (Periodic Table order):')
 print(' '.join(sorted_elements))

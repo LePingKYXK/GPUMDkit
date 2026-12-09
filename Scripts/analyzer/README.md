@@ -194,6 +194,8 @@ This means you need to extract the structures with the `min_dist` of Li-Li in th
 
 This script is used to calculate the min_dist of the structures.
 
+Both minimum-distance scripts collect elements across all frames in first-appearance order and skip element pairs absent from a frame.
+
 #### Usage
 
 ```
@@ -298,6 +300,10 @@ gpumdkit.sh -min_dist_pbc dump.xyz
 
 This script is used to find outliers in training data based on RMSE thresholds for energy, force, and stress.
 
+When stress labels are available, the stress threshold applies only to frames
+with valid labels. If there are no valid labels, the script screens by energy
+and force and still writes both datasets.
+
 #### Usage
 
 ```sh
@@ -365,6 +371,8 @@ python filter_exyz_by_box.py dump.xyz 20
 gpumdkit.sh -filter_box dump.xyz 20
 ```
 
+The retained structures are written to `filtered_by_box.xyz`.
+
 
 
 ### filter_exyz_by_value.py
@@ -429,6 +437,28 @@ gpumdkit.sh -time gpumd
      14000          199.93        1h 27m 31s      1h 26m 21s    2025-12-27 19:03:56
      15000          199.94        1h 27m 31s      1h 26m 16s    2025-12-27 19:03:56
 ```
+
+
+
+### time_consuming_wpe.sh
+
+---
+
+This script estimates the remaining time for WPE-enabled GPUMD runs using buffered progress updates.
+
+#### Usage
+
+```
+bash time_consuming_wpe.sh
+```
+
+#### Command-Line Mode Example
+
+```
+gpumdkit.sh -time wpe
+```
+
+It reads `run.in` and monitors `neighbor.out` or `thermo.out` in the current GPUMD working directory.
 
 
 

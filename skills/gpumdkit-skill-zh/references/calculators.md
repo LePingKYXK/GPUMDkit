@@ -40,11 +40,15 @@ gpumdkit.sh -calc ionic-cond Li 1
 gpumdkit.sh -calc ionic-cond O -2
 
 # 推荐的非交互式输入（当前目录）：
-# - msd.out（来自 GPUMD compute_msd）
-# - thermo.out（用于温度）
-# - model.xyz（用于体积）
+# - msd.out（来自 GPUMD compute_msd，或 calc_msd.py 的前四列）
+# - thermo.out（用于温度和体积）
+# - model.xyz（用于离子数）
 # - run.in（可选；用于检测复制因子）
 ```
+
+计算器读取第 1–4 列的时间和 `MSD_x/y/z`。`element` 参数用于计数离子，
+不选择 MSD 列；`all_groups` 输出需先提取目标组的时间和 MSD 列。电荷参数为
+以元电荷为单位的整数。结果为 Nernst–Einstein 电导率，不包含离子间位移关联。
 
 ### NEP 性质预测
 ```bash
@@ -57,6 +61,41 @@ gpumdkit.sh -calc nep structures.xyz predictions.xyz nep.txt
 # 注意：先用 gpumdkit.sh -clean_xyz 清理输入以移除已有性质
 ```
 
+### NEP 预测输出文件
+```bash
+# 为每个 frame 写出能量、力、应力和 virial 预测文件。
+# 输出后缀来自输入文件名（test.xyz -> *_test.out）。
+gpumdkit.sh -prediction <input.xyz> <nep.txt> [workers]
+
+# 默认单核
+gpumdkit.sh -prediction train.xyz nep.txt
+
+# 八个 CPU worker
+gpumdkit.sh -prediction train.xyz nep.txt 8
+```
+
+输出文件为当前目录中的 `energy_<input-stem>.out`、
+`force_<input-stem>.out`、`stress_<input-stem>.out` 和
+`virial_<input-stem>.out`。每行先写预测列，再写目标列。能量和 virial 单位为
+eV/atom，力为 eV/Angstrom，应力为 GPa。张量列使用 NEP 的
+`xx yy zz xy yz xz` 顺序，并遵循 NEP 输出文件的符号约定：`stress = virial / volume`，
+两者都以受压为正。输入 extxyz 的 `stress=` 字段符号相反（见 `nep-data.md`），与 NEP
+一样按 `virial = -stress * volume` 换算。如果只提供 stress 或 virial 中的一种，程序按此
+关系和相应单位换算自动推导另一种；
+只有两者都缺失时才写入 `-1e6` 哨兵值。energy 和 force 标签必须存在。计算过程中会显示
+`tqdm` 进度条。
+
+### DeepMD DPA 训练集预测
+```bash
+# 在当前目录写出 NEP 兼容的训练集预测文件。
+gpumdkit.sh -prediction_dpa <input.xyz> <dpa_model>
+```
+
+该命令通过 `deepmd.infer.DeepPot` 使用 DeepMD DPA 模型计算带标签的
+extended-XYZ 训练集，并写出 `energy_train.out`、`force_train.out`、
+`virial_train.out` 和 `stress_train.out`。输出先写预测值，再写目标值，
+需要 `deepmd-kit` 和 `numpy`。
+
 ### 描述符
 ```bash
 # 计算特定元素的 NEP 描述符
@@ -65,8 +104,8 @@ gpumdkit.sh -calc des <input.xyz> <output.npy> <nep.txt> <element>
 # 示例
 gpumdkit.sh -calc des train.xyz descriptors.npy nep.txt Li
 
-# 可视化：gpumdkit.sh -plt des pca
-# 或：gpumdkit.sh -plt des umap
+# 可视化：gpumdkit.sh -plt des pca descriptors.npy
+# 或：gpumdkit.sh -plt des umap descriptors.npy
 ```
 
 ### 原子态密度（DOAS）
@@ -88,8 +127,24 @@ gpumdkit.sh -calc msd <trajectory.xyz> <element> <dt_fs> [max_corr_steps]
 # 示例：Li，时间步长 10 fs
 gpumdkit.sh -calc msd dump.xyz Li 10
 
-# 输出：msd.out（Time/ps、MSD_x、MSD_y、MSD_z）
+# 输出：四列 msd.out：Time/ps、MSD_x、MSD_y、MSD_z
+# 该输出可用于：gpumdkit.sh -plt msd
 ```
+
+GPUMD 原生的 `compute_msd` 写入另一种 `msd.out`。只选择一个分组时，它包含
+七列：时间、`MSD_x/y/z` 和 `SDC_x/y/z`；这种单分组格式是
+`gpumdkit.sh -plt sdc` 与 `gpumdkit.sh -plt msd_sdc` 所要求的。使用
+`all_groups` 或多个分组时，GPUMD 会追加其他分组的数据，因此不能假定每个
+`msd.out` 都有七列。独立的 `compute_sdc` 命令写入 `sdc.out`，该文件供
+`gpumdkit.sh -plt vac` 使用。
+
+各帧的原子顺序须一致。每帧都有 `unwrapped_position` 列时，默认直接使用该列。
+否则，对于固定晶胞，脚本沿周期方向按最小镜像对 `pos` 中目标元素的坐标解卷绕。
+这对卷绕、部分卷绕和已连续的坐标都适用。存帧间隔应足够短，使每个原子在相邻帧间
+的位移小于半个晶胞长度。
+
+周期性变胞轨迹须提供 `unwrapped_position` 列。
+命令覆盖当前目录的 `msd.out`。
 
 ### X 射线衍射（仅交互模式）
 
@@ -175,11 +230,11 @@ gpumdkit.sh -calc pol-abo3 -i <input.xyz> \
   --nl-bo <B-O neighbor list> \
   --bec <Element=charge ...>
 
-# 示例
+# 语法示例；Born 有效电荷是与材料相关的输入
 gpumdkit.sh -calc pol-abo3 -i model.xyz \
   --nl-ba nl-Ti-Pb.dat \
   --nl-bo nl-Ti-O.dat \
-  --bec Pb=2.5 Sr=2.0 Ti=4.0 O=-2.0
+  --bec Pb=<Z_Pb> Sr=<Z_Sr> Ti=<Z_Ti> O=<Z_O>
 ```
 
 ### 结构最小化
@@ -197,44 +252,62 @@ gpumdkit.sh -calc minimize POSCAR nep.txt 0.01 1000
 ### NEB 计算
 ```bash
 # CLI 快捷方式
-gpumdkit.sh -calc neb <initial.xyz> <final.xyz> <n_images> <nep.txt>
+gpumdkit.sh -calc neb <initial.xyz> <final.xyz> <n_images> <nep.txt> [max_steps]
 
 # 示例
 gpumdkit.sh -calc neb init.xyz fin.xyz 9 nep.txt
 
 # 直接 Python 执行（也可以）
-python Scripts/calculators/neb_calculation.py init.xyz fin.xyz 9 nep.txt
+python ${GPUMDkit_path}/Scripts/calculators/neb_calculation.py init.xyz fin.xyz 9 nep.txt
 
 # 使用 NepTrainKit 的替代方案：
-python Scripts/calculators/neb_calculation_neptrain.py init.xyz fin.xyz 9 nep.txt
+python ${GPUMDkit_path}/Scripts/calculators/neb_calculation_neptrain.py init.xyz fin.xyz 9 nep.txt
 ```
+
+`n_images` 是中间像的数量。输出：`neb.traj`（NEB 优化过程的 ASE 轨迹）、`neb.xyz`（extxyz 格式的最终路径）和 `images/`（各个像的结构）。
 
 ## 常用工作流
 
 ### 离子输运分析
+
+请在写入 `msd.out` 的工作目录中分别运行以下路径。
+
+路径 A：从 extxyz 轨迹推导四列 `msd.out`，并绘制 MSD：
+
 ```bash
-# 路径 A：从 extxyz 轨迹推导 msd.out
 gpumdkit.sh -calc msd dump.xyz Li 10
+gpumdkit.sh -plt msd
+```
 
-# 路径 B：使用 GPUMD compute_msd 直接生成 msd.out。
-# 除非比较实现，否则不要同时运行两条路径。
+路径 B：先运行包含 `compute_msd` 的 GPUMD，再在其输出目录绘制 SDC；单个选定
+分组的 `msd.out` 为七列：
 
-# 电导率需要验证过的 msd.out、thermo.out、model.xyz 和 run.in
-gpumdkit.sh -calc ionic-cond Li 1
-
-# 可视化
+```bash
+# 使用已经生成的 GPUMD compute_msd 输出
 gpumdkit.sh -plt msd
 gpumdkit.sh -plt sdc
+gpumdkit.sh -plt msd_sdc
 ```
+
+两条路径选择其一；比较两种实现时请分开保存结果，避免覆盖 `msd.out`。在同一工作目录使用已经验证的
+`msd.out` 计算离子电导率；该计算还需要 `thermo.out`、`model.xyz` 和可选的
+`run.in`：
+
+```bash
+gpumdkit.sh -calc ionic-cond Li 1
+```
+
+`compute_sdc` 单独写入 `sdc.out`，供 `gpumdkit.sh -plt vac` 使用；它不是 SDC
+绘图脚本读取的 `msd.out`。
 
 ### 描述符分析
 ```bash
 # 1. 计算描述符
 gpumdkit.sh -calc des train.xyz descriptors.npy nep.txt Li
 # 2. PCA 可视化
-gpumdkit.sh -plt des pca
+gpumdkit.sh -plt des pca descriptors.npy
 # 3. 或 UMAP 可视化
-gpumdkit.sh -plt des umap
+gpumdkit.sh -plt des umap descriptors.npy
 ```
 
 ### 钙钛矿分析
@@ -247,15 +320,13 @@ gpumdkit.sh -calc disp -i movie.xyz -n nl-Ti-O.dat -o disp.dat
 # 3. 计算倾斜
 gpumdkit.sh -calc oct-tilt -i movie.xyz -n nl-Ti-O.dat -o tilt.dat
 # 4. 计算极化
-gpumdkit.sh -calc pol-abo3 -i movie.xyz --nl-ba nl-Ti-Pb.dat --nl-bo nl-Ti-O.dat --bec Pb=2.5 Ti=4.0 O=-2.0
+gpumdkit.sh -calc pol-abo3 -i movie.xyz --nl-ba nl-Ti-Pb.dat --nl-bo nl-Ti-O.dat --bec Pb=<Z_Pb> Ti=<Z_Ti> O=<Z_O>
 ```
 
 ### 结构弛豫
 ```bash
-# 1. 最小化结构
-gpumdkit.sh -calc minimize POSCAR nep.txt 0.01 1000
-# 2. 检查结果
-gpumdkit.sh -plt thermo  # 如果弛豫后运行 MD
+# 用 NEP 最小化结构，完成后检查 minimize.xyz（优化轨迹）
+gpumdkit.sh -calc minimize POSCAR nep.txt <fmax> <max_steps>
 ```
 
 ## 依赖
@@ -278,4 +349,4 @@ pip3 install git+https://github.com/MoseyQAQ/ferrodispcalc.git
 
 ## 详细文档
 
-用户指南请参见 `${GPUMDkit_path}/docs/tutorials/en/calculator_scripts.md` 或中文对应版本。
+用户指南请参见 `${GPUMDkit_path}/docs/tutorials/zh/计算器脚本.md`。

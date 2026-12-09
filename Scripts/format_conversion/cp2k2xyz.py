@@ -18,7 +18,7 @@ Arguments:
 Output:
   Converted XYZ file with forces and cell information
 Author:     Ke XU (kickhsu@gmail.com)
-Last-modified: 2026-05-16
+Last-modified: 2026-09-14
 =============================================================================
 """
 
@@ -119,12 +119,22 @@ def find_file(pattern):
     """Find a file with a given pattern."""
     files = glob.glob(pattern)
     if len(files) != 1:
-        raise SystemError(f"Expected one file matching {pattern}, found {len(files)}.")
+        print(f" Error: expected one file matching {pattern}, found {len(files)}.")
+        sys.exit(1)
     return files[0]
 
 # Parse command line arguments
 args = sys.argv[1:]  # Skip the script name
 shifted = "no"  # Default behavior is no energy shifting
+
+if args and args[0] in ("-h", "--help"):
+    print(" Usage: gpumdkit.sh -> 1 -> 103 -> 2 (interactive)")
+    print("    or: python cp2k2xyz.py [pos.xyz] [frc.xyz] [cell.cell] [-shifted yes/no]")
+    print("")
+    print(" Without file arguments, the CP2K outputs in the current directory")
+    print(" are detected automatically (*-pos-1*, *-frc-1*, *.cell).")
+    print("")
+    sys.exit(0)
 
 # Check for the -shifted argument
 if "-shifted" in args:
@@ -142,7 +152,8 @@ else:
     cell_file = find_file("*.cell")
 
 if not all(os.path.exists(f) for f in [pos_file, frc_file, cell_file]):
-    raise SystemError("One or more input files do not exist.")
+    print(" Error: one or more input files do not exist.")
+    sys.exit(1)
 
 # Read data from files
 pos_data = list(extract_xyz_data(pos_file))
@@ -163,9 +174,9 @@ if shifted == "yes":
             coeff_matrix[idx][j] = sum(1 for atom in atoms_info if atom[0] == element)
         energy_matrix[idx][0] = energies[idx]
 
-    print('Normalizing energy....')
+    print(' Normalizing energy....')
     if np.linalg.matrix_rank(coeff_matrix) < len(all_elements):
-        print("Warning! The coeff_matrix is underdetermined, adding constraints....")
+        print(" Warning! The coeff_matrix is underdetermined, adding constraints....")
         import itertools
         for i in itertools.combinations(range(len(all_elements)), 2):
             additional_matrix = np.zeros(len(all_elements))
@@ -181,8 +192,8 @@ if shifted == "yes":
 
     # Calculate shifted energies
     shifted_energy = (energy_matrix - np.matmul(coeff_matrix, atomic_shifted_energy)).flatten()
-    print("Averaged energies now: %f eV." % shifted_energy[:len(pos_data)].mean())
-    print("Absolute maximum energy now: %f eV." % max(abs(shifted_energy[:len(pos_data)])))
+    print(" Averaged energies now: %f eV." % shifted_energy[:len(pos_data)].mean())
+    print(" Absolute maximum energy now: %f eV." % max(abs(shifted_energy[:len(pos_data)])))
 
     # Write shifted XYZ file
     write_xyz("shifted.xyz", pos_data, forces_list, shifted_energy.tolist(), lattices)
@@ -190,6 +201,6 @@ if shifted == "yes":
 # Always write the original XYZ file
 write_xyz("original.xyz", pos_data, forces_list, energies, lattices)
 
-print("Done! 'original.xyz' file is generated.")
+print(" Done! 'original.xyz' file is generated.")
 if shifted == "yes":
-    print("Done! 'shifted.xyz' file is generated.")
+    print(" Done! 'shifted.xyz' file is generated.")

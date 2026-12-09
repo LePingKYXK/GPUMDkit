@@ -18,10 +18,11 @@ Arguments:
 Output:
   Printed min/max values. PNG histogram if requested.
 Author:     Zihan YAN (yanzihan@westlake.edu.cn)
-Last-modified: 2026-05-16
+Last-modified: 2026-10-14
 =============================================================================
 """
 
+import os
 import sys
 
 args = sys.argv[1:]
@@ -42,30 +43,51 @@ import numpy as np
 from ase.io import read
 import matplotlib.pyplot as plt
 
+def get_property(frame, name):
+    """Return a frame property from frame.info, calculator, or force arrays, ignoring key case.
+
+    ASE 3.23+ moves extxyz keys such as energy= into frame.calc, while
+    capitalized keys such as Energy= stay in frame.info.
+    """
+    sources = [frame.info]
+    if frame.calc is not None:
+        sources.append(frame.calc.results)
+    for source in sources:
+        for key, value in source.items():
+            if key.lower() == name:
+                return value
+    if name == "forces":
+        for key in ("forces", "force"):
+            if key in frame.arrays:
+                return frame.arrays[key]
+    return None
+
 def calculate_range(frames, property_name):
     property_name = property_name.lower()
+    if property_name == "forces":
+        property_name = "force"
+    if property_name not in ("energy", "force", "virial"):
+        print(" Error: invalid property. Choose from 'energy', 'force', or 'virial'.")
+        sys.exit(1)
     values = []
-    
+    missing = 0
+
     for frame in frames:
-        info_lower = {k.lower(): v for k, v in frame.info.items()}
-        
-        if property_name == "energy":
-            if 'energy' in info_lower:
-                values.append(info_lower['energy'])
-            else:
-                raise ValueError("Energy information not found in frame info.")
-        elif property_name in ["force", "forces"]:
-            forces = frame.get_forces()
-            values.extend(np.linalg.norm(forces, axis=1))
-        elif property_name == "virial":
-            if 'virial' in info_lower:
-                virial = info_lower['virial']
-                values.extend(virial)  
-            else:
-                raise ValueError("Virial information not found in frame info.")
+        value = get_property(frame, "forces" if property_name == "force" else property_name)
+        if value is None:
+            missing += 1
+            continue
+        value = np.asarray(value, dtype=float)
+        if property_name == "force":
+            values.extend(np.linalg.norm(value, axis=1))
         else:
-            raise ValueError("Invalid property. Choose from 'energy', 'force', or 'virial'.")
-    
+            values.extend(value.ravel())
+
+    if missing == len(frames):
+        print(f" Error: {property_name} information not found in any frame.")
+        sys.exit(1)
+    if missing:
+        print(f" Note: {missing} frames have no {property_name} and were skipped.")
     return np.min(values), np.max(values), values
 
 def plot_histogram(values, property_name):
@@ -81,6 +103,9 @@ def plot_histogram(values, property_name):
 if __name__ == "__main__":
     filename = sys.argv[1]
     property_name = sys.argv[2]
+    if not os.path.isfile(filename):
+        print(f" Error: file '{filename}' does not exist.")
+        sys.exit(1)
     plot_hist = len(sys.argv) > 3 and sys.argv[3] == 'hist'
     
     # Read the extxyz file
@@ -90,7 +115,7 @@ if __name__ == "__main__":
     min_val, max_val, values = calculate_range(frames, property_name)
     
     # Print the range
-    print(f"{property_name.capitalize()} range: {min_val:.3f} to {max_val:.3f}")
+    print(f" {property_name.capitalize()} range: {min_val:.3f} to {max_val:.3f}")
     
     # Plot histogram if requested
     if plot_hist:

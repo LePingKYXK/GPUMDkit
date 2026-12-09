@@ -1,6 +1,6 @@
 # GPUMDkit
 
-GPUMDkit is a Bash + Python CLI toolkit for GPUMD and NEP package: data conversion/sampling, workflows, calculations, analysis, plotting, simulation, training, and post-processing. Docs: <https://gpumdkit.cn/html/index.html>.
+GPUMDkit is a Bash + Python CLI toolkit for GPUMD and NEP package: data conversion/sampling, workflows, calculations, analysis, plotting, simulation, training, and post-processing. Docs: <https://gpumdkit.cn/htmls/index.html>.
 
 ## Architecture
 
@@ -10,8 +10,8 @@ gpumdkit.sh -> src/fN_*.sh menu wrappers -> Scripts/<module>/ implementations
 
 - `gpumdkit.sh`: interactive and CLI entry point (`-h` lists commands; `-skill` locates skills).
 - `Scripts/`: conversion, sampling, workflow, calculator, analyzer, plot, and utility implementations.
-- `docs/tutorials/{en,zh}/`: bilingual sources; `docs/mkdocs.yml`: site config.
-- `docs/updates.info`: records recent GPUMDkit features and bug fixes.
+- `docs/tutorials/{en,zh}/`: bilingual Markdown sources; `docs/manual-src/build.py` renders them to `docs/htmls/` and builds `docs/manual.html` (run it after editing tutorials; never hand-edit generated pages).
+- `docs/updates.info`: records only the latest GPUMDkit user-visible features and code/CLI/script bug fixes.
 - `skills/gpumdkit-skill/`: canonical agent skill; `gpumdkit-skill-zh/`: Chinese version.
 
 ## Agent Routing
@@ -35,8 +35,11 @@ Key references under `skills/gpumdkit-skill/references/`:
 ## Rules
 
 - Never invent consequential scientific or execution choices; ask the user.
+- Prioritize failures on supported inputs and silent scientific errors. Report external-version differences and user-side input or preprocessing issues, and ask the maintainer before adding compatibility or fallback behavior.
 - Simulations, training, DFT, scheduler jobs, destructive operations, and expensive runs require explicit authorization.
 - Preserve unrelated changes. Before repository edits, read `contributing.md`; keep changes minimal, update both documentation languages for user-visible features, and run its validation checklist.
 - Run smoke tests in isolated temporary directories. Before handoff, remove every temporary file, directory, cache, and generated test output created by the work, including artifacts from failed commands; delete only verified explicit paths and finish with a read-only inventory confirming that nothing remains.
-- When adding a feature or fixing a bug, update `docs/updates.info` in the same change: add a concise entry to `NEW_FEATURES` or `BUG_FIXES`, and keep the other list as `"None"` only when it has no entries.
+- Use `docs/updates.info` only for user-visible feature additions and code, script, or CLI bug fixes. Do not add documentation-only changes, including tutorials, README files, skills, references, wording corrections, or generated documentation.
+- Keep at most the five newest entries in each of `NEW_FEATURES` and `BUG_FIXES`; remove older entries when adding a new one. If a change includes both code and documentation, record only the code/behavior change, not the documentation synchronization.
+- Keep the other list as `"None"` only when it has no entries.
 - If `gpumdkit.sh` is modified, update the date in its `VERSION="..."` declaration to the current date in `YYYY-MM-DD` format. Preserve the existing version string; do not change any version number in `gpumdkit.sh` or `docs/updates.info` unless the user explicitly requests a version update.
